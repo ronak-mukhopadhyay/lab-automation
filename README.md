@@ -86,8 +86,9 @@ Choose this for the complete flow. Deploy runs **all prep steps first** (skippin
 
 ### 6. Terraform Execution
 * **Phase 1:** Targeted apply for Supervisor Namespace creation.
-* **Phase 2:** Full apply for ArgoCD instances, VKS clusters, and remaining infrastructure. It also sets the ArgoCD admin user password to be the same as the lab password.
-* **Smart Retry:** Automatically handles the known VKS CRD provider bug with state refresh and retry logic.
+* **Phase 2:** Full apply for the ArgoCD instance, its Applications, and the cluster's ArgoCD registration. It also sets the ArgoCD admin user password to be the same as the lab password. Retries up to 3 times for VCFA / namespace API blips.
+* **GitOps cluster:** Terraform does not create the VKS cluster. The ArgoCD Application `vks-cluster` syncs it from `argo-e2e/gitops/vks-cluster/cluster.yaml` in the terraform repo, with this lab's values patched in from `terraform.tfvars`. An `ArgoCluster` (ArgoCD Attach service) registers it with ArgoCD once it exists.
+* **Cluster wait:** After Phase 2, waits up to 45 minutes for the cluster to be `Available`.
 
 ### 7. Automated API Bug Fixes
 * **Capacity Bug:** Uses the vCenter API to patch Namespace memory limits so the namespace doesn't get stuck.
