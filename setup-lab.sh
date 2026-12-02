@@ -543,46 +543,54 @@ if [ "$NS_AUTH_READY" = false ]; then
 fi
 rm -f "$NS_AUTH_LOG"
 
-echo "Phase 2: Applying the rest of the infrastructure (ArgoCD, K8s cluster, etc.)..."
-# kubernetes_manifest loses track of a cluster that is actually building in two ways:
-#  - "Provider produced inconsistent result after apply" saves it to state as tainted.
-#  - "Error waiting for operation to complete" (API 503 during the wait) saves nothing.
-# Either way the next apply rebuilds a healthy cluster. Untaint or re-import it first.
-CLUSTER_TF_ADDR="module.vks.kubernetes_manifest.kubernetes_cluster"
-reconcile_cluster_state() {
-    if terraform state list 2>/dev/null | grep -qxF "$CLUSTER_TF_ADDR"; then
-        terraform untaint "$CLUSTER_TF_ADDR" >/dev/null 2>&1 || true
-        return
-    fi
-    vcf context use supervisor-ctx >/dev/null 2>&1 || true
-    local ns
-    ns=$(kubectl get cluster -A --no-headers 2>/dev/null | awk -v n="$CLUSTER_NAME" '$2==n{print $1; exit}')
-    if [ -n "$ns" ]; then
-        echo "   Cluster $CLUSTER_NAME exists in $ns but is missing from Terraform state. Importing it..."
-        terraform import "$CLUSTER_TF_ADDR" "apiVersion=cluster.x-k8s.io/v1beta1,kind=Cluster,namespace=$ns,name=$CLUSTER_NAME"
-    fi
-}
-
-# Retries cover the kubernetes provider bug with VKS CRDs and VCFA / namespace API
-# blips (503s, 500s on token exchange) that happen while the cluster is building.
+echo "Phase 2: Applying the rest of the infrastructure (ArgoCD, its Applications, cluster registration)..."
+# Terraform no longer creates the VKS cluster. An Argo CD Application syncs it
+# from git (argo-e2e/gitops/vks-cluster in the terraform repo), so this apply
+# does not wait for the cluster. Retries cover VCFA / namespace API blips
+# (503s, 500s on token exchange).
 PHASE2_OK=false
-for attempt in 1 2 3 4 5; do
-    reconcile_cluster_state
+for attempt in 1 2 3; do
     if terraform apply -auto-approve; then
         PHASE2_OK=true
         break
     fi
-    [ "$attempt" -eq 5 ] && break
-    echo "⚠️ Phase 2 apply failed (attempt $attempt/5). The cluster is likely still building."
-    echo "   Waiting 60 seconds for VCFA / namespace API to settle, then retrying..."
+    [ "$attempt" -eq 3 ] && break
+    echo "⚠️ Phase 2 apply failed (attempt $attempt/3). Waiting 60 seconds for VCFA / namespace API to settle, then retrying..."
     sleep 60
 done
 
-# Leave state consistent so a later manual 'terraform apply' doesn't rebuild the cluster.
-reconcile_cluster_state
-
 if [ "$PHASE2_OK" = false ]; then
-    echo "⚠️ Terraform still complaining after 5 attempts. Proceeding to context setup — the cluster may still be building."
+    echo "⚠️ Terraform still failing after 3 attempts. Re-run 'terraform apply' from $REPO_DIR/argo-e2e once the namespace API is up."
+fi
+
+# Argo CD creates the cluster after it syncs. Wait for it here, since
+# Terraform no longer does.
+echo ""
+echo "Waiting for Argo CD to create VKS cluster $CLUSTER_NAME and for it to become Available..."
+echo "  Checking every 30 seconds for up to 45 minutes..."
+vcf context use supervisor-ctx >/dev/null 2>&1 || true
+CLUSTER_AVAILABLE=false
+for i in $(seq 1 90); do
+    CLUSTER_NS=$(kubectl get clusters.cluster.x-k8s.io -A --no-headers 2>/dev/null | awk -v n="$CLUSTER_NAME" '$2==n{print $1; exit}')
+    if [ -n "$CLUSTER_NS" ]; then
+        AVAILABLE=$(kubectl get clusters.v1beta2.cluster.x-k8s.io "$CLUSTER_NAME" -n "$CLUSTER_NS" \
+            -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null)
+        PHASE=$(kubectl get clusters.cluster.x-k8s.io "$CLUSTER_NAME" -n "$CLUSTER_NS" -o jsonpath='{.status.phase}' 2>/dev/null)
+        if [ "$AVAILABLE" = "True" ]; then
+            echo "✅ Cluster $CLUSTER_NAME is Available."
+            CLUSTER_AVAILABLE=true
+            break
+        fi
+        echo "  [$i/90] Cluster exists in $CLUSTER_NS (phase: ${PHASE:-unknown}, Available: ${AVAILABLE:-unknown}). Retrying in 30 seconds..."
+    else
+        echo "  [$i/90] Argo CD has not created the cluster yet. Retrying in 30 seconds..."
+    fi
+    sleep 30
+done
+
+if [ "$CLUSTER_AVAILABLE" = false ]; then
+    echo "⚠️ Cluster $CLUSTER_NAME is not Available after 45 minutes."
+    echo "   Check the Argo CD Application 'vks-cluster' and 'kubectl get cluster -A' in the supervisor context."
 fi
 
 # Re-enable exit-on-error

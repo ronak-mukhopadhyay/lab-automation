@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased] - 2026-12-02
+
+### Changed
+- `setup-lab.sh` — clones the terraform repo from `ronak-mukhopadhyay/vcfa-terraform-examples` and repoints `origin` on existing clones
+- `setup-lab.sh` — the VKS cluster is now created by ArgoCD from git (`argo-e2e/gitops/vks-cluster` in the terraform repo) instead of by Terraform. Phase 2 no longer waits for the cluster, so it retries 3 times (was 5) and no longer untaints or imports the cluster; a new step waits up to 45 minutes for the cluster to be `Available`
+
+### Removed
+- `setup-lab.sh` — `reconcile_cluster_state` (untaint / `terraform import` of `module.vks.kubernetes_manifest.kubernetes_cluster`); Terraform no longer manages the cluster
+
 ## [Unreleased] - 2026-05-28
 
 ### Added
