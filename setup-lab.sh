@@ -45,6 +45,7 @@ pick_environment
 echo "Verifying folder structure..."
 LAB_DIR="$HOME/field-lab"
 REPO_DIR="$LAB_DIR/vcfa-terraform-examples"
+TF_REPO_URL="https://github.com/ronak-mukhopadhyay/vcfa-terraform-examples"
 DESKTOP_DIR="$HOME/Desktop"
 DOWNLOADS_DIR="$LAB_DIR/downloads"
 CLUSTER_NAME="e2e-cls01"
@@ -269,9 +270,10 @@ echo "Managing the Terraform automation repo..."
 if [ -d "$REPO_DIR" ]; then
     echo "Repo already exists. Pulling latest updates without overwriting custom files..."
     cd "$REPO_DIR"
+    git remote set-url origin "$TF_REPO_URL"
     git pull
 else
-    git clone https://github.com/warroyo/vcfa-terraform-examples "$REPO_DIR"
+    git clone "$TF_REPO_URL" "$REPO_DIR"
 fi
 
 
